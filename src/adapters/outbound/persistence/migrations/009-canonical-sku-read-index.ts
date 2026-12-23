@@ -25,6 +25,7 @@ export const up = async (db: Db): Promise<void> => {
       unique: false,
       partialFilterExpression: { sku: { $exists: true } },
     },
+    undefined,
   )
 }
 

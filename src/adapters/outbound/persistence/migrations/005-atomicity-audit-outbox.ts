@@ -206,10 +206,15 @@ export const up = async (db: Db): Promise<void> => {
   }
 
   const auditLog = db.collection('audit_log')
-  await auditLog.createIndex({ eventId: 1 }, { name: 'uniq_audit_log_event_id', unique: true })
+  await auditLog.createIndex(
+    { eventId: 1 },
+    { name: 'uniq_audit_log_event_id', unique: true },
+    undefined,
+  )
   await auditLog.createIndex(
     { aggregateId: 1, timestamp: -1 },
     { name: 'idx_audit_log_aggregate_timestamp' },
+    undefined,
   )
 
   // 3. Creación y validación de `outbox`
@@ -258,13 +263,19 @@ export const up = async (db: Db): Promise<void> => {
   }
 
   const outbox = db.collection('outbox')
-  await outbox.createIndex({ eventId: 1 }, { name: 'uniq_outbox_event_id', unique: true })
+  await outbox.createIndex(
+    { eventId: 1 },
+    { name: 'uniq_outbox_event_id', unique: true },
+    undefined,
+  )
   await outbox.createIndex(
     { status: 1, leaseExpiresAt: 1, createdAt: 1 },
     { name: 'idx_outbox_claiming' },
+    undefined,
   )
   await outbox.createIndex(
     { purgeAt: 1 },
     { name: 'idx_outbox_purge', partialFilterExpression: { purgeAt: { $type: 'date' } } },
+    undefined,
   )
 }

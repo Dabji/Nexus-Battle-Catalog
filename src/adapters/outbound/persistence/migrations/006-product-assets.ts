@@ -52,21 +52,32 @@ export const up = async (db: Db): Promise<void> => {
 
   const collection = db.collection('product_assets')
 
-  await collection.createIndex({ assetId: 1 }, { unique: true, name: 'ux_product_assets_asset_id' })
-  await collection.createIndex({ stagingKey: 1 }, { name: 'ix_product_assets_staging_key' })
+  await collection.createIndex(
+    { assetId: 1 },
+    { unique: true, name: 'ux_product_assets_asset_id' },
+    undefined,
+  )
+  await collection.createIndex(
+    { stagingKey: 1 },
+    { name: 'ix_product_assets_staging_key' },
+    undefined,
+  )
   await collection.createIndex(
     { targetKey: 1 },
     {
       name: 'ix_product_assets_target_key',
       partialFilterExpression: { targetKey: { $exists: true } },
     },
+    undefined,
   )
   await collection.createIndex(
     { status: 1, expiresAt: 1 },
     { name: 'ix_product_assets_status_expires_at' },
+    undefined,
   )
   await collection.createIndex(
     { status: 1, productId: 1 },
     { name: 'ix_product_assets_status_product_id' },
+    undefined,
   )
 }
