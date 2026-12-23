@@ -66,5 +66,6 @@ export const up = async (db: Db): Promise<void> => {
   await products.createIndex(
     { storefrontSearchTokens: 1, lifecycleStatus: 1 },
     { name: STOREFRONT_SEARCH_INDEX, partialFilterExpression: { type: { $exists: true } } },
+    undefined,
   )
 }

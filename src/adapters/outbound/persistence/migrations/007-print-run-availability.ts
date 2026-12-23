@@ -266,5 +266,6 @@ export const up = async (db: Db): Promise<void> => {
       name: 'idx_products_availability',
       partialFilterExpression: { printRunMode: { $exists: true } },
     },
+    undefined,
   )
 }
