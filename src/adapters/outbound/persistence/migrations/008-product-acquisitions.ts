@@ -54,5 +54,5 @@ export const up = async (db: Db): Promise<void> => {
   // usa el decremento -ese va por `_id`- sino la revision de un caso concreto.
   await db
     .collection('acquisitions')
-    .createIndex({ productId: 1, at: -1 }, { name: 'idx_acquisitions_product_at' })
+    .createIndex({ productId: 1, at: -1 }, { name: 'idx_acquisitions_product_at' }, undefined)
 }
