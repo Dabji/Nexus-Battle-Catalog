@@ -155,6 +155,7 @@ export const up = async (db: Db): Promise<void> => {
       unique: true,
       partialFilterExpression: { sku: { $type: 'string' } },
     },
+    undefined,
   )
   await products.createIndex(
     { normalizedName: 1, type: 1 },
@@ -167,5 +168,6 @@ export const up = async (db: Db): Promise<void> => {
         lifecycleStatus: 'ACTIVE',
       },
     },
+    undefined,
   )
 }

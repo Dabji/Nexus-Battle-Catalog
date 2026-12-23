@@ -47,11 +47,12 @@ export const up = async (db: Db): Promise<void> => {
   }
   await db
     .collection('stock_reservations')
-    .createIndex({ state: 1, updatedAt: 1 }, { name: 'idx_stock_reservations_recovery' })
+    .createIndex({ state: 1, updatedAt: 1 }, { name: 'idx_stock_reservations_recovery' }, undefined)
   await db
     .collection('products')
     .createIndex(
       { lifecycleStatus: 1, normalizedName: 1, _id: 1 },
       { name: 'idx_products_storefront_order' },
+      undefined,
     )
 }
