@@ -1,7 +1,7 @@
 # Integración de vitrina y compra simulada
 
-Trazabilidad: Refs Nexus-Battle-VI/Nexus-Battle-Management#31 (HU-57) y
-Refs Nexus-Battle-VI/Nexus-Battle-Management#33 (HU-59).
+Trazabilidad: Refs Dabji/Nexus-Battle-Management#31 (HU-57) y
+Refs Dabji/Nexus-Battle-Management#33 (HU-59).
 
 ## Colección canónica pública
 
