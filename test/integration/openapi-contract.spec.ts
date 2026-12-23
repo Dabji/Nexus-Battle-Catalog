@@ -8,7 +8,7 @@ import { loadConfig } from '../../src/infrastructure/config/env'
 import { createCatalogOpenApiDocument } from '../../src/infrastructure/openapi/catalog-openapi'
 
 const INFRASTRUCTURE_CONTRACT_URL =
-  'https://raw.githubusercontent.com/Nexus-Battle-VI/Nexus-Battle-Infrastructure/main/docs/contracts/catalog-product-v1.openapi.yaml'
+  'https://raw.githubusercontent.com/Dabji/Nexus-Battle-Infrastructure/main/docs/contracts/catalog-product-v1.openapi.yaml'
 
 /**
  * Guardarraíl local del contrato objetivo de Infrastructure:

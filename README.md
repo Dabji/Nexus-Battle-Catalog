@@ -1,284 +1,229 @@
-# Nexus-Battle-Catalog
+<div align="center">
 
-Contrato HMAC para que Auction consulte productos exclusivos y su marca:
-[elegibilidad de subasta oficial](docs/official-auction-eligibility-contract.md).
+<img src="docs/media/logo.webp" alt="The Nexus Battles VI" width="420" />
 
-Contrato de vitrina canónica y reserva de stock para compra simulada:
-[integración ecommerce](docs/ecommerce-contract.md).
+# 📚 Nexus Battles VI — Catalog
 
-Servicio de catálogo de Nexus Battles VI. Implementa el bounded context **Catalog**: qué productos existen, cómo se llaman, a qué categoría pertenecen, cuánto cuestan y si están a la venta.
+**El catálogo del juego: héroes, armas, habilidades y épicas, y las herramientas para administrarlos.**
 
-Este repositorio contiene código y Pull Requests. No contiene Issues ni Product Backlog: la fuente única de verdad es [Nexus-Battle-Management](https://github.com/Nexus-Battle-VI/Nexus-Battle-Management).
+<img src="https://img.shields.io/badge/NestJS-11-E0234E?style=for-the-badge&logo=nestjs&logoColor=white" alt="NestJS 11" />
+<img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+<img src="https://img.shields.io/badge/MongoDB-datos-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB datos" />
+<img src="https://img.shields.io/badge/Amazon%20SQS-eventos-FF4F8B?style=for-the-badge" alt="Amazon SQS eventos" />
+<img src="https://img.shields.io/badge/Pruebas-57%20archivos-C21325?style=for-the-badge&logo=jest&logoColor=white" alt="Pruebas 57 archivos" />
+<img src="https://img.shields.io/badge/Licencia-MIT-F2C14E?style=for-the-badge" alt="Licencia MIT" />
 
-- **Team propietario:** Team Gama
-- **Arquitectura interna:** Clean + Hexagonal, con puertos y adaptadores
-- **Base de datos objetivo:** MongoDB (ver limitaciones más abajo)
-- **Documentación técnica del sistema:** [Nexus-Battle-Infrastructure](https://github.com/Nexus-Battle-VI/Nexus-Battle-Infrastructure)
+<img src="docs/media/demo.gif" alt="Biblioteca visual de productos y asistente para crear uno nuevo" width="800" />
 
-## Dos decisiones que conviene conocer antes de leer el código
+[🎯 Qué hace](#-qué-hace) · [🧱 Arquitectura](#-arquitectura) · [📨 Eventos](#-un-cambio-tres-efectos) · [🔧 Cómo se hizo](#-cómo-se-hizo) · [🚀 Pruébalo](#-pruébalo-en-tu-equipo) · [🇺🇸 English](#-english)
 
-**1. Publicar es un paso explícito.** Crear un producto lo deja en `DRAFT`: existe pero no es visible ni comprable. Solo `POST /api/products/:sku/publication` lo expone. Esto evita que un producto a medio definir aparezca a la venta, que es lo que ocurre cuando crear y publicar son la misma operación.
+</div>
 
-```text
-DRAFT  --publish-->  PUBLISHED  --archive-->  ARCHIVED
-  ^                                               |
-  +----------------- restoreToDraft --------------+
+---
+
+## 🎯 Qué hace
+
+Catalog define **qué existe en Nexus Battles VI**. Cada héroe, arma, armadura, ítem, habilidad y épica es un producto con sus atributos de juego y su precio. Los demás servicios lo consultan; solo un administrador lo cambia.
+
+|                      |                                                                |
+| -------------------- | -------------------------------------------------------------- |
+| 🗂️ **Productos**     | Seis tipos: héroe, arma, armadura, ítem, habilidad y épica     |
+| 🔄 **Ciclo de vida** | Borrador, publicado, archivado y de vuelta a borrador          |
+| 🛍️ **Vitrina**       | Filtros por tipo y 16 productos por página                     |
+| 💎 **Premium**       | Productos con precio en dinero real, en COP, USD o EUR         |
+| 🖼️ **Imágenes**      | Hasta 5 MB y entre 256 y 4096 píxeles, con subida directa a S3 |
+| 📦 **Existencias**   | Reservas para que dos compras no se lleven la última unidad    |
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/media/vitrina.webp" alt="Vitrina de productos en tema oscuro" /><br /><sub>La vitrina que alimenta este servicio</sub></td>
+<td align="center" width="50%"><img src="docs/media/vitrina-claro.webp" alt="Vitrina de productos en tema claro" /><br /><sub>También en tema claro</sub></td>
+</tr>
+</table>
+
+<sub>Las pantallas son de [Nexus-Battle-Web](https://github.com/Dabji/Nexus-Battle-Web), grabadas con datos de prueba.</sub>
+
+## 🧱 Arquitectura
+
+Clean + Hexagonal: el dominio no conoce NestJS ni la base de datos, y ESLint lo comprueba en cada PR.
+
+```mermaid
+flowchart LR
+  web["🎮 Web"] -->|"HTTP + token"| entrada
+  otros["🛒 Commerce · 🎒 Player-Inventory<br/>⚔️ Combat · 🔨 Auction"] -->|"HTTP firmado (HMAC)"| entrada
+  subgraph srv["📚 Catalog"]
+    direction LR
+    entrada["Adaptadores<br/>de entrada"] --> casos["Casos de uso"] --> dominio["Dominio<br/>producto, dinero, existencias"]
+    casos --> salida["Adaptadores<br/>de salida"]
+  end
+  salida --> base[("MongoDB")]
+  salida -->|"segundo factor"| acc["🔐 Account"]
+  salida -->|"eventos"| sqs["📨 Amazon SQS"]
+  salida -->|"imágenes"| s3["🖼️ Amazon S3"]
 ```
 
-Archivar **no borra**: los pedidos ya confirmados siguen refiriéndose al producto. Y un producto archivado que se restaura vuelve a `DRAFT`, nunca directamente a `PUBLISHED`, porque volver a venderlo es una decisión que debe tomarse de nuevo.
+- El dinero se guarda en **enteros y con su moneda**: nunca con decimales flotantes.
+- Cambiar un producto exige ser administrador **y** haber entrado con segundo factor. Si no se puede comprobar, no se cambia nada.
+- Producto, auditoría y evento se guardan **en la misma transacción**.
 
-**2. El dinero es un entero, no un decimal.** `Money` guarda la cantidad como entero en la **unidad mínima de la moneda** (centavos). Representar importes con punto flotante produce errores de redondeo que se acumulan al sumar líneas de un pedido, y ese error acaba siendo visible para quien compra.
+## 📨 Un cambio, tres efectos
 
-```ts
-Money.create(15000, 'COP') // 15.000 COP
-Money.create(1500.5, 'COP') // DomainError
+Publicar un producto debe guardar el cambio, dejar constancia de quién lo hizo y avisar a los jugadores. Si se hiciera en tres pasos sueltos, un fallo a mitad dejaría el aviso sin producto, o al revés.
+
+```mermaid
+flowchart LR
+  a["Administrador<br/>publica"] --> t
+  subgraph t["Una transacción en MongoDB"]
+    direction TB
+    p["Producto"]
+    h["Auditoría"]
+    o["Evento pendiente"]
+  end
+  t --> d["Despachador"] --> q["Amazon SQS"] --> n["🔔 Notifications"]
 ```
 
-## Productos Premium
+Es el patrón _transactional outbox_: el evento sale después, y si el envío falla se reintenta sin repetir el cambio.
 
-Un producto puede marcarse como `isPremium` y conservar, además de su precio
-en créditos, un precio opcional en moneda real. Ambos importes se representan
-como enteros en la unidad mínima de su moneda: por ejemplo, `$9.99 USD` se
-expresa como `999 USD`.
+## 🔧 Cómo se hizo
 
-Los productos creados antes de esta capacidad se interpretan como no Premium y
-sin precio real, por lo que permanecen compatibles con el catálogo actual.
-El agregado valida que un producto Premium tenga un precio real mayor que cero
-y que un producto no Premium no conserve un precio real. Estas invariantes se
-aplican tanto al crear como al modificar la configuración Premium.
+A cargo de **Team Gama**. Es el servicio con más decisiones de arquitectura escritas: el contrato de producto, la atomicidad, las imágenes y los eventos tienen cada uno su registro en [Infrastructure](https://github.com/Dabji/Nexus-Battle-Infrastructure).
 
-## Verificacion de identidad
+**Lo que se complicó**
 
-El servicio comprueba el testimonio que acompana a cada peticion contra el JWKS del user pool de Cognito ([ADR-004](https://github.com/Nexus-Battle-VI/Nexus-Battle-Infrastructure/blob/main/docs/adr/ADR-004-identity-directory.md)). Se verifica el **token de acceso**, no el de identidad: el de identidad describe al usuario para la interfaz, el de acceso es el que autoriza y el unico cuyo `client_id` puede comprobarse.
+- **Un campo opcional que apagó las batallas.** Se podía crear un arma sin probabilidad de caída. Al equiparla, el inventario rechazaba el perfil y Combat no podía empezar la pelea. Se corrigieron los 72 productos equipables y el campo pasó a ser obligatorio.
+- **Un documento dañado tiraba la página entera.** Un solo producto con un atributo inválido hacía fallar todo el listado de administración. Ahora se aparta y el resto se muestra.
+- **Filtrar después de paginar.** La vitrina quitaba los tipos no permitidos cuando la página ya estaba cortada, y salían páginas a medias. El filtro pasó a la consulta.
 
-La comprobacion de firma la hace [`aws-jwt-verify`](https://github.com/awslabs/aws-jwt-verify). **No se implementa verificacion criptografica a mano**: es la clase de codigo donde un error sutil no falla, sino que acepta tokens falsificados en silencio.
+## 🚀 Pruébalo en tu equipo
 
-**La proteccion es el comportamiento por defecto.** El guard se registra de forma global y hay que excluir explicitamente lo que deba ser publico con `@Public()`. Al reves, cualquier endpoint nuevo naceria desprotegido y ese olvido no falla ninguna prueba.
-
-| Ruta                                           | Proteccion                                                      |
-| ---------------------------------------------- | --------------------------------------------------------------- |
-| `GET /api/products` y `GET /api/products/:sku` | **Publica.** El catalogo publicado es informacion de escaparate |
-| `POST /api/products`                           | Rol **`ADMINISTRATOR`** y TOTP de aplicacion autenticadora      |
-| `POST /api/products/:sku/publication`          | Rol **`ADMINISTRATOR`** y TOTP de aplicacion autenticadora      |
-| `POST /api/products/:sku/archival`             | Rol **`ADMINISTRATOR`** y TOTP de aplicacion autenticadora      |
-| `POST /api/products/:sku/price`                | Rol **`ADMINISTRATOR`** y TOTP de aplicacion autenticadora      |
-| `POST /api/v1/catalog/products`                | Rol **`ADMINISTRATOR`** y TOTP de aplicacion autenticadora      |
-| `GET /api/health/*`                            | **Publica.** Un orquestador no lleva testimonio                 |
-
-Antes de esto, **cualquiera podia crear un producto, publicarlo o cambiarle el precio**.
-
-### Un binario de produccion sin autenticacion no arranca
-
-Con `NODE_ENV=production` y `AUTH_MODE=disabled`, `loadConfig` lanza `ConfigurationError` y el servicio **no llega a escuchar**. Es la traduccion en codigo del blocker de ADR-004: un aviso en el registro se pasa por alto; un arranque que falla, no.
-
-| Variable             | Efecto                                                                      |
-| -------------------- | --------------------------------------------------------------------------- |
-| `AUTH_MODE=disabled` | Se atribuye la **identidad anonima** a toda peticion. Solo desarrollo local |
-| `AUTH_MODE=jwt`      | Exige `COGNITO_USER_POOL_ID` y `COGNITO_CLIENT_ID`                          |
-
-Con autenticacion JWT, las mutaciones administrativas consultan a Account por
-la evidencia ligada a `subject + jti + method`. Catalog solicita siempre
-`method=AUTHENTICATOR_APP`: SMS y correo no satisfacen esta autorizacion. La
-consulta interna usa `ACCOUNT_INTERNAL_URL`, una firma HMAC con
-`INTERNAL_SERVICE_AUTH_SECRET` y un tiempo limite configurable mediante
-`INTERNAL_TIMEOUT_MS`. Evidencia ausente responde `403`; imposibilidad de
-comprobarla responde `503`. En ambos casos la operacion falla antes de persistir.
-
-Con `disabled` no se deja pasar sin mas: se atribuye el sujeto literal `anonymous` con todos los roles. Sin proveedor **no se sabe** quien realiza la peticion, y el dato que se guarde debe decirlo. Un registro firmado por `anonymous` es honesto; uno firmado por un identificador sin verificar, no.
-
-**El despliegue corre con `AUTH_MODE=jwt`**, no con `disabled`: este servicio verifica de verdad quien realiza cada peticion, comprobado de extremo a extremo. `disabled` sigue existiendo para desarrollo local, y con `NODE_ENV=production` impide arrancar.
-
-### De donde sale el rol que este servicio aplica
-
-Los roles llegan en el claim `cognito:groups`. **Los grupos que no corresponden a un rol conocido se descartan**: aceptarlos convertiria el pool en una fuente de roles arbitrarios, donde bastaria crear un grupo con cualquier nombre para inventar un permiso.
-
-Ese claim no lo llena el proveedor por su cuenta. **La fuente de verdad del rol
-es Account**, que lo guarda en `account_roles` (PostgreSQL) y lo refleja en los
-grupos del pool para que viaje dentro del testimonio. Conviene saberlo por dos
-motivos:
-
-- Este servicio **no debe consultar el rol a Account** en cada peticion. Lo lee
-  del testimonio, que ya viene firmado, y por eso una caida de Account no tumba
-  la autorizacion de este servicio.
-- Un rol recien concedido **no aparece hasta que se emite un testimonio nuevo**.
-  El anterior sigue siendo valido y sigue diciendo lo que decia cuando se emitio.
-
-Hasta el 2026-08-29 ese reflejo no existia: Account escribia el rol en su base y
-el testimonio viajaba sin `cognito:groups`, de modo que este servicio veia **sin
-ningun rol** a quien se hubiera registrado. No daba sintoma porque ninguna puerta
-de este servicio pide `PLAYER`, pero la divergencia era invisible, no
-inexistente.
-
-## Persistencia
-
-MongoDB con el **driver oficial** ([ADR-012](https://github.com/Nexus-Battle-VI/Nexus-Battle-Infrastructure/blob/main/docs/adr/ADR-012-orm-odm.md)). No hay ODM: el documento que se guarda es exactamente el que se lee en el adaptador.
-
-| Variable                    | Efecto                                                       |
-| --------------------------- | ------------------------------------------------------------ |
-| `PERSISTENCE_DRIVER=memory` | Repositorio en proceso. **El estado se pierde al reiniciar** |
-| `PERSISTENCE_DRIVER=mongo`  | Adaptador real. Exige `MONGODB_URI`                          |
-
-### El esquema no se migra al arrancar
+Necesitas **Node.js 24**. Por defecto guarda en memoria, así que no hace falta Docker ni base de datos:
 
 ```bash
-npm run migrate
-```
-
-Es un paso explícito del despliegue, y el motivo es concreto: migrar desde el arranque hace que **varias réplicas migren a la vez**, y que un despliegue con una migración rota deje el servicio en **bucle de reinicio** en lugar de fallar una sola vez, de forma visible.
-
-MongoDB no trae migrador, así que hay uno propio y deliberadamente pequeño: una colección `_migrations` con el nombre como `_id`. Esa unicidad da **exclusión mutua real**, porque la migración se reclama antes de ejecutarse. Si el proceso muere a medias, la siguiente ejecución se niega a continuar y dice cuál quedó incompleta.
-
-### El SKU es la clave del documento heredado
-
-En el modelo actualmente desplegado, el SKU identifica al producto y se usa como `_id`, así que MongoDB garantiza esa unicidad **sin un índice adicional**: un segundo producto con el mismo SKU no se puede ni escribir.
-
-Esta es una descripción del runtime heredado, no del modelo objetivo. ADR-013 establece `productId` como identidad canónica y conserva SKU únicamente como alias temporal durante la migración aditiva. Hasta implementar la persistencia canónica, las rutas y documentos actuales continúan operando por SKU.
-
-### El dinero se guarda como `Long`
-
-El driver guardaría un `number` de JavaScript como `double` de BSON, y **un doble no es el tipo en el que se guarda dinero**. Al leerlo se comprueba que la conversión sea exacta.
-
-Se usa `promoteLongs: false` a propósito: por defecto el driver promociona un entero de 64 bits a número cuando cabe en 53 bits, de modo que el tipo dependería del **valor** y la comprobación solo se ejercitaría con importes grandes — un camino que nadie prueba.
-
-### El validador vive en el motor
-
-La colección se crea con `$jsonSchema`, `validationLevel: 'strict'` y `additionalProperties: false`.
-
-Esto **no** contradice el rechazo de Mongoose en ADR-012: un esquema de Mongoose valida en la **aplicación**, repitiendo lo que el dominio ya hace. Este valida en el **motor**, y es el equivalente de las restricciones `CHECK` de los servicios de PostgreSQL.
-
-### La versión del driver está fijada en la línea 6.x
-
-La `7.6.0` **no conecta** con MongoDB 8.0: el servidor rechaza el saludo del monitor con `Missing required sub-document 'driver' in the client metadata document`. Se comprobó cambiando una sola variable, con la misma imagen del servidor. Queda registrado en ADR-012.
-
-### Pruebas contra el motor real
-
-```bash
-npm run test:db
-```
-
-Levantan MongoDB 8.0 en un contenedor con Testcontainers. **Necesitan Docker**, y por eso están fuera de `npm test`: quien trabaja en el dominio o en los casos de uso no debería necesitarlo. El CI ejecuta ambas suites.
-
-Lo que comprueban no se puede comprobar de otra forma: que las restricciones existan de verdad y que el guardado haga lo que dice. Un doble de prueba habría pasado con un esquema equivocado.
-
-## Requisitos
-
-| Herramienta | Versión                                       |
-| ----------- | --------------------------------------------- |
-| Node.js     | 24 LTS (`.nvmrc` fija el major 24)            |
-| npm         | 11 o superior                                 |
-| Docker      | opcional, para construir y ejecutar la imagen |
-
-Este repositorio usa **npm** y `package-lock.json`. No se utilizan pnpm ni yarn.
-
-## Puesta en marcha
-
-```bash
-nvm use
+git clone https://github.com/Dabji/Nexus-Battle-Catalog.git
+cd Nexus-Battle-Catalog
 npm ci
-cp .env.example .env
-npm run dev
+npm run build
+npm start
 ```
 
-Con la configuración por defecto el servicio arranca con el repositorio en memoria: no requiere base de datos ni servicios externos.
+|                            |                                                 |
+| -------------------------- | ----------------------------------------------- |
+| Documentación de la API    | <http://localhost:3003/api/docs>                |
+| Estado del servicio        | <http://localhost:3003/api/health/ready>        |
+| Vitrina (vacía al empezar) | <http://localhost:3003/api/v1/catalog/products> |
 
-Documentación interactiva de la API en `http://localhost:3003/api/docs`.
+Arranca sin productos. Se crean desde la documentación interactiva o desde el panel de [Nexus-Battle-Web](https://github.com/Dabji/Nexus-Battle-Web).
 
-## Recursos visuales de Producto
+<details>
+<summary><b>🧪 Pruebas</b></summary>
 
-Catalog implementa el contrato de recursos visuales de Producto de ADR-016. El
-binario no se almacena en MongoDB ni se acepta desde una URL externa cuando
-`ASSETS_ENFORCE_STRICT=true`: Catalog guarda una referencia canónica estable y
-S3 privado conserva el objeto.
+```bash
+npm run test:unit
+npm run test:integration
+npm run test:coverage   # falla por debajo del 80 %
+npm run test:db         # MongoDB real con Testcontainers; requiere Docker
+```
 
-El administrador solicita una intención de carga, Web carga directamente a S3
-con el formulario firmado y luego finaliza la intención. La finalización valida
-MIME, tamaño (máximo 5 MiB), checksum SHA-256, magic bytes, dimensiones y
-ausencia de animación antes de promover el objeto a una clave inmutable.
+</details>
 
-Para desarrollo, `ASSETS_STORAGE_DRIVER=memory` evita requerir AWS. Para S3 se
-requieren `PRODUCT_ASSETS_BUCKET_NAME`, `AWS_REGION` y `API_BASE_URL`; esta
-última es el origen público de Catalog y permite generar la URL canónica del
-asset. La infraestructura del bucket, IAM y lifecycle pertenece a
-`Nexus-Battle-Infrastructure`.
-
-## API
-
-| Método | Ruta                                                 | Descripción                                                    |
-| ------ | ---------------------------------------------------- | -------------------------------------------------------------- |
-| `POST` | `/api/products`                                      | Crea un producto en borrador                                   |
-| `GET`  | `/api/products`                                      | Lista los productos publicados. Admite `?category=`            |
-| `GET`  | `/api/products/:sku`                                 | Recupera un producto publicado                                 |
-| `POST` | `/api/products/:sku/publication`                     | Publica el producto                                            |
-| `POST` | `/api/products/:sku/archival`                        | Archiva el producto                                            |
-| `POST` | `/api/products/:sku/price`                           | Cambia el precio                                               |
-| `POST` | `/api/v1/catalog/products`                           | Crea un producto canónico de ADR-013                           |
-| `POST` | `/api/v1/admin/product-assets/uploads`               | Crea una intención de carga directa de imagen                  |
-| `POST` | `/api/v1/admin/product-assets/:assetId/finalization` | Valida y promueve el asset a `READY`                           |
-| `GET`  | `/api/v1/catalog/product-assets/:assetId/content`    | Redirige (`307`) a una URL firmada temporal de S3              |
-| `GET`  | `/api/health/live`                                   | El proceso responde. No consulta dependencias                  |
-| `GET`  | `/api/health/ready`                                  | Evalúa las dependencias reales. Responde `503` si alguna falla |
-| `GET`  | `/api/version`                                       | Servicio, versión y entorno                                    |
-
-Las consultas públicas (`GET`) devuelven `404` para un producto en borrador o archivado: no es un error de implementación, es la regla de visibilidad del dominio.
-
-`POST /api/v1/catalog/products` es la ruta de transición hacia el producto
-canónico. Recibe `printRun`; Catalog calcula y devuelve `printRunMode`,
-`productId` y `lifecycleStatus`. El `sku` sigue siendo un alias temporal:
-puede enviarse por compatibilidad o se genera automáticamente. La ruta exige
-un rol administrativo y evidencia TOTP de una aplicacion autenticadora ligada
-al `jti` del access token; no acepta esa evidencia desde el cuerpo o cabeceras
-de la petición.
-
-Las dos operaciones administrativas de assets exigen JWT, rol administrativo
-y evidencia TOTP. La URL devuelta al finalizar debe utilizarse como `imageUrl`
-del producto. Las URLs firmadas de S3 no se persisten ni se exponen como la
-referencia del producto.
-
-## Scripts
-
-Los mismos que el resto de servicios del producto: `dev`, `build`, `start`, `start:prod`, `typecheck`, `lint`, `lint:fix`, `format`, `format:check`, `test`, `test:unit`, `test:integration`, `test:coverage`. La cobertura mínima exigida es del **80 %** y está configurada como umbral en Jest.
-
-## Estructura
+<details>
+<summary><b>📁 Estructura</b></summary>
 
 ```text
 src/
-  domain/            Product, objetos de valor (Sku, ProductName, Category, Money) y eventos.
-  application/       Casos de uso, puertos, DTO y errores.
-  adapters/
-    inbound/http/    Controladores y contratos HTTP.
-    outbound/        Persistencia y utilidades de sistema.
-  infrastructure/    Configuracion, observabilidad, salud y raiz de composicion.
-test/
-  unit/              Pruebas unitarias por capa.
-  integration/       API real levantada con el modulo completo.
+├── domain/          Producto, dinero y ciclo de vida, sin dependencias
+├── application/     Casos de uso y puertos
+├── adapters/        HTTP, MongoDB, SQS, S3 y cliente de Account
+└── infrastructure/  Configuración, migraciones, salud y arranque
 ```
 
-El dominio no importa NestJS, SDK de AWS, ORM, HTTP ni drivers de base de datos. La restricción se verifica en CI mediante reglas de ESLint.
+</details>
 
-## Versión de TypeScript
+## 📖 Documentación
 
-**TypeScript 5.9.3**, no 7, porque `@nestjs/cli@11.0.24` la declara como dependencia directa. Es la misma decisión que en el resto de servicios NestJS y está registrada en ADR-002.
+- [Guía técnica](docs/guia-tecnica.md): contratos, configuración y detalle de cada historia
+- [Arquitectura](docs/architecture.md) · [Contrato de la tienda](docs/ecommerce-contract.md)
+- [Héroes para la máquina](docs/combat-bot-candidates-contract.md) · [Subastas oficiales](docs/official-auction-eligibility-contract.md)
+- [🎓 Aprende con este repositorio](LEARN.md) · [Cómo contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Cambios](CHANGELOG.md)
 
-## Docker
+## 🧩 Parte de Nexus Battles VI
 
-```bash
-docker build -t nexus-battle-catalog:local .
-docker run --rm -p 3003:3003 nexus-battle-catalog:local
-```
+|     | Repositorio                                                                | Qué hace                                   | Datos / tecnología |
+| --- | -------------------------------------------------------------------------- | ------------------------------------------ | ------------------ |
+| 🎮  | [Web](https://github.com/Dabji/Nexus-Battle-Web)                           | La aplicación: todo lo que ve el jugador   | React              |
+| 🔐  | [Account](https://github.com/Dabji/Nexus-Battle-Account)                   | Registro, sesión, roles y sanciones        | PostgreSQL         |
+| 🎒  | [Player-Inventory](https://github.com/Dabji/Nexus-Battle-Player-Inventory) | Héroes, equipamiento, cofres e inventario  | MongoDB            |
+| 📚  | **Catalog** ← estás aquí                                                   | Productos, habilidades y su administración | MongoDB            |
+| 🛒  | [Commerce](https://github.com/Dabji/Nexus-Battle-Commerce)                 | Carrito, pedidos y pago simulado           | PostgreSQL         |
+| ⚔️  | [Combat](https://github.com/Dabji/Nexus-Battle-Combat)                     | Batallas por turnos, chat e IA de combate  | MongoDB            |
+| 🗺️  | [Missions](https://github.com/Dabji/Nexus-Battle-Missions)                 | Misiones, dificultades y recompensas       | PostgreSQL         |
+| 🏆  | [Tournament](https://github.com/Dabji/Nexus-Battle-Tournament)             | Torneos de doble eliminación               | PostgreSQL         |
+| 🔨  | [Auction](https://github.com/Dabji/Nexus-Battle-Auction)                   | Subastas, pujas y puja automática          | PostgreSQL         |
+| 💰  | [Wallet](https://github.com/Dabji/Nexus-Battle-Wallet)                     | Créditos, reservas y apuestas              | PostgreSQL         |
+| 💬  | [Community](https://github.com/Dabji/Nexus-Battle-Community)               | Comentarios, reseñas y moderación          | PostgreSQL         |
+| 🔔  | [Notifications](https://github.com/Dabji/Nexus-Battle-Notifications)       | Avisos en la campana y correos             | MongoDB            |
+| 🤖  | [Chatbot](https://github.com/Dabji/Nexus-Battle-Chatbot)                   | Asistente propio en Python, sin LLM        | PostgreSQL         |
+| ☁️  | [Infrastructure](https://github.com/Dabji/Nexus-Battle-Infrastructure)     | AWS con Terraform, ADR y despliegue        | Terraform          |
+| 📋  | [Management](https://github.com/Dabji/Nexus-Battle-Management)             | Backlog, historias de usuario y Scrum      | GitHub Projects    |
 
-La imagen es multi-etapa, se ejecuta con el usuario sin privilegios `node`, incluye solo dependencias de producción y no contiene secretos.
+## 👥 Quiénes lo construyeron
 
-## Limitaciones conocidas del alcance actual
+<table>
+<tr>
+<td align="center" width="140"><a href="https://github.com/Dabji"><img src="https://github.com/Dabji.png?size=120" width="64" alt="Dabji" /><br /><sub><b>Dabji</b></sub></a><br /><sub>Team Alfa</sub></td>
+<td align="center" width="140"><a href="https://github.com/guishe2207"><img src="https://github.com/guishe2207.png?size=120" width="64" alt="guishe2207" /><br /><sub><b>guishe2207</b></sub></a><br /><sub>Team Gama</sub></td>
+<td align="center" width="140"><a href="https://github.com/josemora090525"><img src="https://github.com/josemora090525.png?size=120" width="64" alt="josemora090525" /><br /><sub><b>josemora090525</b></sub></a><br /><sub>Team Alfa</sub></td>
+<td align="center" width="140"><a href="https://github.com/Richard117297"><img src="https://github.com/Richard117297.png?size=120" width="64" alt="Richard117297" /><br /><sub><b>Richard117297</b></sub></a><br /><sub>Team Alfa</sub></td>
+<td align="center" width="140"><a href="https://github.com/mateo181230-cmyk"><img src="https://github.com/mateo181230-cmyk.png?size=120" width="64" alt="mateo181230-cmyk" /><br /><sub><b>mateo181230-cmyk</b></sub></a><br /><sub>Team Beta</sub></td>
+<td align="center" width="140"><a href="https://github.com/GabrielSastoque"><img src="https://github.com/GabrielSastoque.png?size=120" width="64" alt="GabrielSastoque" /><br /><sub><b>GabrielSastoque</b></sub></a><br /><sub>Team Gama</sub></td>
+</tr>
+</table>
 
-- **La persistencia por defecto es en memoria y se pierde al reiniciar.** Con `PERSISTENCE_DRIVER=mongo` opera el adaptador real sobre MongoDB con el driver oficial, probado contra un motor en contenedor. El repositorio en memoria no es un resto del andamiaje: es lo que permite probar el dominio y los casos de uso **sin Docker**. El driver está fijado en la línea `6.x`: la `7.6.0` no conecta con MongoDB 8.0.
-- **La consulta de evidencia MFA requiere un despliegue coordinado con Account.** Account ya conserva y valida `method=AUTHENTICATOR_APP`, y Catalog firma `{subject, jti, method}`. En cada entorno ambos servicios deben compartir `INTERNAL_SERVICE_AUTH_SECRET`, y Catalog debe resolver `ACCOUNT_INTERNAL_URL`; si la configuración falta o Account no puede comprobar la evidencia, Catalog falla cerrado con `503` y nunca degrada la autorización a solo rol. `AUTH_MODE=disabled` sirve exclusivamente para desarrollo local y está prohibido en producción.
-- **No se publica el catálogo hacia otros contextos.** Los eventos de dominio existen y están documentados, pero su transporte depende de ADR-006.
-- No hay inventario ni stock: la disponibilidad de unidades no pertenece a este contexto.
+<sub>Según el historial de este repositorio. El equipo completo, de 18 personas, está en [Nexus-Battle-Web](https://github.com/Dabji/Nexus-Battle-Web#-equipo).</sub>
 
-## Contribución
+## 📄 Licencia
 
-Se aplican las convenciones descritas en [CONTRIBUTING.md](CONTRIBUTING.md) y la [política de trazabilidad entre repositorios](https://github.com/Nexus-Battle-VI/Nexus-Battle-Management/blob/main/docs/governance/cross-repository-traceability.md) de Management.
+Código bajo [licencia MIT](LICENSE). Proyecto académico de la Universidad Pontificia Bolivariana (UPB). El arte y la marca que aparecen en las capturas se rigen por el [inventario de recursos de Web](https://github.com/Dabji/Nexus-Battle-Web/blob/main/docs/assets/inventario-activos.md).
 
-## Licencia
+---
 
-`Licensing pending project governance`. Este repositorio todavía no tiene una licencia asignada; su definición requiere autorización del gobierno del proyecto.
+<div align="center">
+
+## 🇺🇸 English
+
+</div>
+
+**Catalog** defines what exists in Nexus Battles VI: heroes, weapons, armor, items, skills and epics, with their game attributes and prices.
+
+- **Transactional outbox:** product, audit record and event are stored in one MongoDB transaction, then delivered through Amazon SQS.
+- **Integer money** with an explicit currency (COP, USD, EUR).
+- **Protected back office:** every change needs an administrator who signed in with a second factor.
+- **Stock reservations** so two buyers never get the last unit.
+- **Clean + Hexagonal**, 57 test files and an 80% coverage floor.
+
+**Run it:** `npm ci && npm run build && npm start` with Node.js 24. It stores data in memory by default; API docs at <http://localhost:3003/api/docs>.
+
+<details>
+<summary><b>All 15 repositories</b></summary>
+
+|     | Repository                                                                 | What it does                            | Data / tech     |
+| --- | -------------------------------------------------------------------------- | --------------------------------------- | --------------- |
+| 🎮  | [Web](https://github.com/Dabji/Nexus-Battle-Web)                           | The app: everything the player sees     | React           |
+| 🔐  | [Account](https://github.com/Dabji/Nexus-Battle-Account)                   | Sign-up, sessions, roles and sanctions  | PostgreSQL      |
+| 🎒  | [Player-Inventory](https://github.com/Dabji/Nexus-Battle-Player-Inventory) | Heroes, gear, chests and inventory      | MongoDB         |
+| 📚  | **Catalog** ← you are here                                                 | Products, skills and their back office  | MongoDB         |
+| 🛒  | [Commerce](https://github.com/Dabji/Nexus-Battle-Commerce)                 | Cart, orders and simulated checkout     | PostgreSQL      |
+| ⚔️  | [Combat](https://github.com/Dabji/Nexus-Battle-Combat)                     | Turn-based battles, chat and combat AI  | MongoDB         |
+| 🗺️  | [Missions](https://github.com/Dabji/Nexus-Battle-Missions)                 | Missions, difficulties and rewards      | PostgreSQL      |
+| 🏆  | [Tournament](https://github.com/Dabji/Nexus-Battle-Tournament)             | Double-elimination tournaments          | PostgreSQL      |
+| 🔨  | [Auction](https://github.com/Dabji/Nexus-Battle-Auction)                   | Auctions, bids and auto-bid             | PostgreSQL      |
+| 💰  | [Wallet](https://github.com/Dabji/Nexus-Battle-Wallet)                     | Credits, holds and stakes               | PostgreSQL      |
+| 💬  | [Community](https://github.com/Dabji/Nexus-Battle-Community)               | Comments, reviews and moderation        | PostgreSQL      |
+| 🔔  | [Notifications](https://github.com/Dabji/Nexus-Battle-Notifications)       | In-app alerts and emails                | MongoDB         |
+| 🤖  | [Chatbot](https://github.com/Dabji/Nexus-Battle-Chatbot)                   | In-house Python assistant, no LLM       | PostgreSQL      |
+| ☁️  | [Infrastructure](https://github.com/Dabji/Nexus-Battle-Infrastructure)     | AWS with Terraform, ADRs and deployment | Terraform       |
+| 📋  | [Management](https://github.com/Dabji/Nexus-Battle-Management)             | Backlog, user stories and Scrum         | GitHub Projects |
+
+</details>
+
+Code under the [MIT License](LICENSE). Academic project of the Universidad Pontificia Bolivariana (UPB).
